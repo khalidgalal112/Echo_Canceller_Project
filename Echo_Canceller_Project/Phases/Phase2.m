@@ -1,9 +1,13 @@
 %% Q17
-
 Fa = 192000;
 fs = 16000;
-load('Data/phase1_results.mat', 'sc', 'OSR');
-R = load('room_A.txt');
+
+load('Data/phase0_results.mat', 'sc','ac');
+load('Data/phase1_results.mat', 'P');
+
+OSR = P.OSR;
+
+R = load('Data/room_A.txt');
 tau = R(:,1);
 a = R(:,2);
 delay_ms = tau * 1000;  % Convert delay to milliseconds
@@ -21,7 +25,7 @@ points = t0 * Fa;
 fprintf('Delay in ms = %.4f\n',t0_ms);
 fprintf('Delay in samples = %.4f\n',samples);
 fprintf('Delay in grid points = %.2f\n',points);
-
+fprintf('end of Q17\n');
 %% Q18
 
 hc = accumarray(round(tau*Fa)+1,a); % room impulse response
@@ -75,16 +79,13 @@ for i = 1:3
     soundsc(audio,fs);  % Listen to the output
     pause(length(audio)/fs+1);
 end
-
+fprintf('end of Q18\n');
 %% Q19
 
 % settings and the room
 
 Fa = 192000;  % fine-grid rate (Hz)
 fp = 7200; % audio band (Hz)
-R = load('room_A.txt');  % room file
-tau = R(:,1);  % delays (s) in column
-a = R(:,2);  % gains in column
 
 % Hc(f) from the formula Hc = sum( ai * exp(-j*2*pi*f*tau_i) )
 
@@ -132,17 +133,15 @@ Hg2 = fft(hc2, Fa);  Hg2 = Hg2(1:8001);  % its FFT, bin k = k Hz
 fprintf('Check with FFT at 500 Hz: %.4f, at 1500 Hz: %.4f\n', abs(Hg2(501)), abs(Hg2(1501)));
 
 figure;
-plot(f, 20*log10(abs(H2)), 'b'); hold on;
+plot(f, 20*log10(abs(H2)+eps), 'b'); hold on;
 plot(fk, 20*log10(Hk), 'ro');  % red circles on the predicted notches
 xlabel('Frequency (Hz)'); ylabel('|Hc(f)| (dB)');
 title('Two-path room with spacing 1 ms'); grid on;
+ fprintf('end of Q19\n');
 
 %% Q20
 
 Fa = 192000;  f0 = 1000;  % fine-grid rate and cosine frequency (Hz)
-R = load('room_A.txt');  % baseline room
-tau = R(:,1);  a = R(:,2);  % delays (s) and gains
-hc = accumarray(round(tau*Fa)+1, a);  % room impulse response on the fine grid
 
 % apply a 1 kHz cosine to the room
 
@@ -185,8 +184,9 @@ plot(t(s)*1000, abs(H0)*cos(2*pi*f0*t(s) + angle(H0)), 'k--', 'LineWidth', 1.5);
 xlabel('Time (ms)'); ylabel('Amplitude');
 title('3 ms in steady state');
 legend('Input', 'Output', 'Prediction from Hc(f0)'); grid on;
-
+fprintf('end of Q20\n');
 %% Q21
+
 
 Fa = 192000;  f0 = 500;  % fine-grid rate & square-wave frequency (Hz)
 N = Fa/f0;  % samples per period = 384
@@ -245,42 +245,92 @@ bar(fk, [in_meas; out_meas]');
 xlabel('Frequency (Hz)'); ylabel('Amplitude');
 title('First five odd harmonics');
 legend('Input', 'Output'); grid on;
+fprintf('end of Q21\n');
+%% Q22
 
+% Load the baseline filters and settings from Phase 1
+aa  = P.aa;
+rec = P.rec;
+BA  = P.BA;
+BD  = P.BD;
+hc0 = accumarray(round(tau*Fa)+1, a);  % room before scaling
 
+% room level: white noise, no quantisers, no sc -> ERL = 6 dB
 
+rng(1);
+xn = 0.25*randn(32000,1);
+xc = dac_model(xn, OSR, rec, Inf, 1);
+d0 = adc_model(fftfilt(hc0, xc), OSR, aa, Inf, 1);
 
+Px = mean(xn.^2);
+factor = sqrt(Px/(mean(d0.^2)*10^0.6));
+hc = hc0*factor;  % scaled room
 
+fprintf('Room factor = %.4f\n', factor);
 
+% AGC gains of the near-end converters (calibrated with the noise, p = 0)
 
+GD = agc_gain(xn, 0);
 
+d1 = adc_model(fftfilt(hc, xc), OSR, aa, Inf, 1);
+GA = agc_gain(d1, 0);
 
+fprintf('GD = %.4f, GA = %.4f\n', GD, GA);
 
+% far-end ADC: calibrated on the whole far-end voice, p = 0
 
+GF = agc_gain(adc_model(ac, OSR, aa, Inf, 1), 0);
 
+% x[n]: excerpt of ac(t) sampled by the far-end ADC
 
+ex = ac(60*Fa+1 : 75*Fa);
+x = adc_model(ex, OSR, aa, BA, GF);
 
+% near-end chain with the near end silent -> echo d[n]
 
+xcc = dac_model(x, OSR, rec, BD, GD);
+mc = fftfilt(hc, xcc);
+d = adc_model(mc, OSR, aa, BA, GA);
 
+% echo return loss
 
+ERL = 10*log10(mean(x.^2)/mean(d.^2));
+fprintf('ERL = %.2f dB\n', ERL);
 
+% what A hears; one divisor for all cases so the levels stay comparable
 
+norm_g = max(abs(x)) + max(abs(d));
 
+T_list = [20 100 300];
 
+for i = 1:3
+    y = echo_mix(x, d, T_list(i), 0, fs);
+    sound(y/norm_g, fs);
+   pause(length(y)/fs + 0.5);
+end
 
+% additional echo attenuation at T = 300 ms
 
+att_list = [10 20 30 40];
 
+for i = 1:4
+    y = echo_mix(x, d, 300, att_list(i), fs);
+    sound(y/norm_g, fs);
+pause(length(y)/fs + 0.5);
+end
+% Additional echo attenuation at T = 100 ms
 
-
-
-
-
-
+for i = 1:4
+    y = echo_mix(x, d, 100, att_list(i), fs);
+    sound(y/norm_g, fs);
+   pause(length(y)/fs + 0.5);
+end
+fprintf('end of Q22\n');
 %% Q23
 
 Fa = 192000;  fs = 16000;  OSR = Fa/fs;  fp = 7200;
 BD = 14;  BA = 14;
 sos = design_lowpass('ellip', fp, fs-fp, Fa);   % used as rec and as aa
-R = load('room_A.txt');  tau = R(:,1);  a = R(:,2);
 hc0 = accumarray(round(tau*Fa)+1, a);  % room before scaling
 rng(1);
 M = 32000;  xn = 0.25*randn(M,1);  % training noise, rms 0.25
@@ -311,33 +361,66 @@ fprintf('ERL check = %.2f dB\n\n', 10*log10(Px/mean(d2.^2)));
 
 D = 1600;  nb = 100;  sigma = 0.0152;  % 100 blocks of 100 ms = 10 s
 a0 = round(122*Fa);
-scfull = zeros((nb+1)*D*OSR, 1);  % block 0 (before the call) is silent
-scfull(D*OSR+1 : D*OSR+2*Fa) = sc(a0+1 : a0+2*Fa);  % talker: first 2 s only
+scfull = zeros((nb+1)*D*OSR, 1);
+scfull(1:2*Fa) = sc(a0+1:a0+2*Fa);
 
 % find gcrit by bisection in dB (noise off here, so the test is clean)
 
-lo = -20;  hi = 20;
+lo = -10;
+hi = 5;
+
 while hi - lo > 0.5
     mid = (lo+hi)/2;
     d = howl_sim(10^(mid/20), 0, hc, scfull, sos, OSR, BD, BA, GD, GA, D, nb);
     lev = block_level(d, D);
-    grows = mean(lev(91:100)) > mean(lev(26:30)) + 3 || mean(lev(91:100)) > -10;
-    if grows, hi = mid; else, lo = mid; end
+
+    grows = mean(lev(91:100)) > mean(lev(26:30)) + 3;
+
+    if grows
+        hi = mid;
+    else
+        lo = mid;
+    end
 end
+
 gcrit_dB = hi;
+
 fprintf('gcrit = %.2f dB (between %.2f and %.2f dB)\n', gcrit_dB, lo, hi);
+
 
 % four runs with noise
 
 gdB_list = gcrit_dB + [-6 -1 1 3];
+
 rng(2);
-t_lev = ((1:nb)' - 0.5)*0.1;  % centre of every 100 ms frame
-levs = zeros(nb, 4);  dall = cell(1, 4);
+t_lev = ((1:nb)' - 0.5)*0.1;
+levs = zeros(nb, 4);
+dall = cell(1, 4);
+
 for i = 1:4
     dall{i} = howl_sim(10^(gdB_list(i)/20), sigma, hc, scfull, sos, OSR, BD, BA, GD, GA, D, nb);
     levs(:,i) = block_level(dall{i}, D);
 end
 
+
+% print early and late levels
+
+fprintf('\nEarly and Late levels:\n');
+
+for i = 1:4
+    fprintf('g = %.2f dB | Early = %.2f dB | Late = %.2f dB\n', ...
+        gdB_list(i), mean(levs(26:30,i)), mean(levs(91:100,i)));
+end
+
+
+% print levels at 3, 6 and 10 seconds
+
+for i = 1:4
+    fprintf('\ng = %.2f dB\n', gdB_list(i));
+    fprintf('Level at 3 s  = %.2f dB\n', levs(30,i));
+    fprintf('Level at 6 s  = %.2f dB\n', levs(60,i));
+    fprintf('Level at 10 s = %.2f dB\n', levs(100,i));
+end
 figure;
 plot(t_lev, levs);
 xlabel('Time (s)'); ylabel('Level of d[n] (dB)');
@@ -358,16 +441,36 @@ X = abs(fft(seg.*hann(length(seg)), nfft));
 [~, im] = max(X(1:nfft/2+1));
 f_howl = (im-1)*fs/nfft;
 
-% growth rate (run +3 dB) -> fit a line from the lowest level to 3 dB below the maximum
+% growth rate before clipping (run +1 dB)
 
-lev = levs(:,4);
-[~, i1] = min(lev(21:end));  i1 = i1 + 20;
-i2 = find(lev >= max(lev)-3, 1);
-if i2 > i1+2
-    p = polyfit(t_lev(i1:i2), lev(i1:i2), 1);
-    fprintf('Howling frequency = %.1f Hz, growth rate = %.1f dB/s\n', f_howl, p(1));
+d_test = dall{3};
+clip_limit = (1/GA)*0.999;
+
+clip_frame = zeros(nb,1);
+
+for k = 1:nb
+    blk = d_test((k-1)*D+1:k*D);
+    clip_frame(k) = 100*mean(abs(blk) >= clip_limit);
+end
+
+first_clip = find(clip_frame > 0 & t_lev > 2, 1);
+
+if isempty(first_clip)
+    last_frame = nb;
 else
-    fprintf('Howling frequency = %.1f Hz, growth too fast to fit\n', f_howl);
+    last_frame = first_clip - 1;
+end
+
+valid = find(t_lev > 2 & (1:nb)' <= last_frame);
+
+if length(valid) >= 3
+    p = polyfit(t_lev(valid), levs(valid,3), 1);
+    fprintf('Howling frequency = %.1f Hz\n', f_howl);
+    fprintf('Growth rate before clipping = %.2f dB/s\n', p(1));
+    fprintf('Fitting interval = %.2f to %.2f seconds\n', ...
+        t_lev(valid(1)), t_lev(valid(end)));
+else
+    fprintf('Not enough unclipped frames for a reliable fit.\n');
 end
 
 % highest peak of |Hc| below fp (scaled room)
@@ -375,6 +478,20 @@ end
 f = (0:fp)';
 Hc = exp(-1j*2*pi*f*tau.') * (a*factor);
 [pk, ip] = max(abs(Hc));
-fprintf('Highest peak of |Hc| = %.2f dB at %d Hz, so 1/peak = %.2f dB\n', 20*log10(pk), f(ip), -20*log10(pk));
 
+fprintf('Highest peak of |Hc| = %.2f dB at %d Hz, so 1/peak = %.2f dB\n', ...
+    20*log10(pk), f(ip), -20*log10(pk));
 
+fprintf('end of Q23\n');
+
+% Save Phase2 Results
+
+save_phase('phase2', ...
+    'Fa', 'fs', 'fp', 'OSR', ...
+    'aa', 'rec', 'BA', 'BD', 'p', ...
+    'GD', 'GA', ...
+    'factor', 'hc', 'tau', 'a', ...
+    'gcrit_dB', 'f_howl', 'growth_rate', ...
+    'levs', 't_lev', 'gdB_list');
+
+save_figures('phase2', 'overwrite', true);
