@@ -8,19 +8,27 @@ addpath(fileparts(thisDir));
 paths = setup_paths();
 
 % Load previous phases
-S0 = load('Data/phase0_results.mat', 'ac', 'sc');
-S1 = load('Data/phase1_results.mat', 'P');
-S2 = load('Data/phase2_results.mat', ...
+S0 = load(fullfile(paths.data, 'phase0_results.mat'), 'ac', 'sc');
+S1 = load(fullfile(paths.data, 'phase1_results.mat'), 'P');
+S2 = load(fullfile(paths.data, 'phase2_results.mat'), ...
     'hc', 'GD', 'GA', 'Fa', 'fs', 'OSR', 'aa', 'rec', 'BA', 'BD');
+S3 = load(fullfile(paths.data, 'phase3_results.mat'), ...
+    'h_true', 'sigma_v');
+
+% Load Phase 3 results
+h_true = S3.h_true(:);
+sigma_v = S3.sigma_v;
 
 % System parameters
 Fa = S2.Fa;
 fs = S2.fs;
 OSR = S2.OSR;
+
 N = 1024;
 M = 32000;
 sig_x = 0.25;
 ENRdB = 30;
+
 
 P = S1.P;
 P.GD = S2.GD;
@@ -35,25 +43,20 @@ GF = agc_gain(adc_model(ac, OSR, P.aa, Inf, 1), 0);
 x_far = adc_model(ac, OSR, P.aa, P.BA, GF);
 s_near = adc_model(sc, OSR, P.aa, Inf, 1);
 
-% Microphone noise
-x_cal = sig_x * randn(M, 1);
-[xc_cal, ~, ~] = dac_model(x_cal, OSR, P.rec, P.BD, P.GD);
-mc_cal = conv(xc_cal, hc);
-sigma_v = sqrt(mean(mc_cal.^2) / 10^(ENRdB/10));
-
 % Data segments
 idxA_tr = round(60*fs) + (1:M).';
 idxA_te = round(65*fs) + (1:M).';
 idxB = round(122*fs) + (1:M).';
 
-assert(length(x_far) >= max(idxA_te), 'Far-end recording is too short.');
-assert(length(s_near) >= max(idxB), 'Near-end recording is too short.');
+assert(length(x_far) >= max(idxA_te), ...
+    'Far-end recording is too short.');
+
+assert(length(s_near) >= max(idxB), ...
+    'Near-end recording is too short.');
 
 % True channel from Phase 3
-S3 = load('Data/phase3_results.mat', 'h_true');
-h_true = S3.h_true(:);
-
 Lh = numel(h_true);
+
 if Lh > N
     fprintf('Energy beyond tap %d: %.1f dB\n', N, ...
         10*log10(sum(h_true(N+1:end).^2)/sum(h_true.^2)));
@@ -61,6 +64,7 @@ end
 
 h_true = [h_true; zeros(max(0,N-Lh),1)];
 h_true = h_true(1:N);
+
 t_ms = (0:N-1).' / fs * 1e3;
 
 %% Q31
@@ -103,25 +107,33 @@ disp([h_check_clean.'; h_check_noisy.']);
 
 fprintf('CHECK Q31: |h_hat - h| = %.2e, |X''e| = %.2e\n', ...
     norm(h31_hat-h31), norm(orth));
+fprintf('end of q 31 \n');
 
-
-%% Q32 
+%% Q32
 
 x = sig_x * randn(M, 1);
 
 [~, ~, xq] = dac_model(x, P.OSR, P.rec, P.BD, P.GD);
-d = sound_system(x, hc, [], sigma_v, P);
 
-assert(length(d) == length(xq), ...
-    'xq and d must have the same length.');
+d = sound_system(x, hc, [], sigma_v, ...
+    OSR, P.rec, P.aa, P.BA, P.BD, P.GA, P.GD);
 
-hh = ls_channel(xq, d, N, 0);
+% Remove channel tail for estimation
+d_fit = d(1:length(xq));
+
+assert(length(d_fit) == length(xq), ...
+    'xq and d_fit must have the same length.');
+
+hh = ls_channel(xq, d_fit, N, 0);
+
 mis32 = mis_db(h_true, hh);
 
+% Calculate effective noise power
 y0 = filter(h_true, 1, xq);
-Py = mean(y0.^2);
 
-Pv_eff = mean((d - y0).^2);
+Py = mean(y0.^2);
+Pv_eff = mean((d_fit - y0).^2);
+
 ENR_eff = 10*log10(Py / Pv_eff);
 
 mis_th32 = 10*log10(N/(M-N-1)) - ENR_eff;
@@ -129,7 +141,6 @@ mis_th32 = 10*log10(N/(M-N-1)) - ENR_eff;
 fprintf(['--- Q32 --- misalignment = %.2f dB | ' ...
     'theory = %.2f dB | ENR_eff = %.2f dB\n'], ...
     mis32, mis_th32, ENR_eff);
-
 figure('Name', 'Q32');
 
 subplot(3,1,1);
@@ -156,34 +167,37 @@ subplot(3,1,3);
 stem(t_ms, h_true - hh, 'k', 'MarkerSize', 2);
 grid on;
 xlabel('time (ms)');
-ylabel('h - \hat{h}');
+ylabel('h - hhat');
 title('Estimation error');
-
+fprintf('end of q 32  \n');
 
 %% Q33
+
+% Use the same observation length
+d_fit = d(1:length(xq));
 
 tic;
 Xw = toeplitz(xq, [xq(1) zeros(1, N-1)]);
 t_build = toc;
 
 tic;
-h_pinv = pinv(Xw) * d;
+h_pinv = pinv(Xw) * d_fit;
 t_pinv = toc;
 
 tic;
-h_ne = (Xw' * Xw) \ (Xw' * d);
+h_ne = (Xw' * Xw) \ (Xw' * d_fit);
 t_ne = toc;
 
 tic;
-h_bs = Xw \ d;
+h_bs = Xw \ d_fit;
 t_bs = toc;
 
 tic;
-h_xc = (Xw' * d) / M / mean(xq.^2);
+h_xc = (Xw' * d_fit) / M / mean(xq.^2);
 t_xc = toc;
 
 tic;
-h_ls = ls_channel(xq, d, N, 0);
+h_ls = ls_channel(xq, d_fit, N, 0);
 t_ls = toc;
 
 T_total = [t_build+t_pinv, ...
@@ -219,7 +233,7 @@ ylabel('error');
 legend('xcorr/\sigma_x^2', 'least squares');
 title('Q33: estimation error');
 
-
+fprintf('end of q33  \n');
 %% Q34
 
 ratios = [1.01 1.02 1.05 1.1 1.25 1.5 2 3 4 6 8 12 16 24 32];
@@ -294,7 +308,7 @@ disp([ratios.' misM.' th_refined.']);
 disp('ENR | measured | theory');
 disp([ENRs.' misE.' th_E.']);
 
-
+fprintf('end of q34  \n');
 %% Q35
 
 ENRlin = 10^(ENRdB/10);
@@ -321,7 +335,7 @@ for Mi = [1.5 32] * N
 
 end
 
-
+fprintf('end of q35  \n');
 %% Q36
 
 xs_tr = x_far(idxA_tr);
@@ -330,13 +344,23 @@ xs_te = x_far(idxA_te);
 [~,~,xq_tr] = dac_model(xs_tr, P.OSR, P.rec, P.BD, P.GD);
 [~,~,xq_te] = dac_model(xs_te, P.OSR, P.rec, P.BD, P.GD);
 
-d_tr = sound_system(xs_tr, hc, [], sigma_v, P);
-d_te = sound_system(xs_te, hc, [], sigma_v, P);
+d_tr = sound_system(xs_tr, hc, [], sigma_v, ...
+    OSR, P.rec, P.aa, P.BA, P.BD, P.GA, P.GD);
+
+d_te = sound_system(xs_te, hc, [], sigma_v, ...
+    OSR, P.rec, P.aa, P.BA, P.BD, P.GA, P.GD);
+
 
 xn_wn = sig_x * randn(M,1);
 
 [~,~,xq_wn] = dac_model(xn_wn, P.OSR, P.rec, P.BD, P.GD);
-d_wn = sound_system(xn_wn, hc, [], sigma_v, P);
+
+d_wn = sound_system(xn_wn, hc, [], sigma_v, ...
+    OSR, P.rec, P.aa, P.BA, P.BD, P.GA, P.GD);
+% Remove convolution tail to match reference lengths
+d_tr = d_tr(1:length(xq_tr));
+d_te = d_te(1:length(xq_te));
+d_wn = d_wn(1:length(xq_wn));
 
 assert(length(d_tr) == length(xq_tr), ...
     'Training speech reference and output lengths must match.');
@@ -434,15 +458,18 @@ legend('|H|', ...
 
 title('Q36: where the error lives');
 
-
+fprintf('end of q36  \n');
 %% Q37 
 
 s_seg = s_near(idxB);
 
 s_seg = s_seg * sqrt(Py / mean(s_seg.^2));
 
-d37 = d + s_seg;
+% Match the output length with the near-end speech
+d_fit = d(1:length(s_seg));
 
+% Add near-end speech to the microphone signal
+d37 = d_fit(:) + s_seg(:);
 h37 = ls_channel(xq, d37, N, 0);
 
 mis37 = mis_db(h_true, h37);
@@ -467,3 +494,22 @@ ylabel('amplitude');
 legend('h[n]', '\hat{h}[n] (with near-end talker)');
 
 title(sprintf('Q37: misalignment = %.1f dB', mis37));
+fprintf('end of q 37  \n');
+
+
+save_phase('phase4', ...
+    'h_true', ...
+    'hh', ...
+    'mis32', ...
+    'ENR_eff', ...
+    'h_pinv', ...
+    'h_ne', ...
+    'h_bs', ...
+    'h_xc', ...
+    'h_ls', ...
+    'h_s0', ...
+    'h_s1', ...
+    'h37', ...
+    'mis37');
+
+save_figures('phase4', 'overwrite', true);
