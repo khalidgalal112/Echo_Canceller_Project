@@ -1,4 +1,3 @@
-
 function d = sound_system(x, hc, sc, sigma_v, OSR, rec, aa, BA, BD, GA, GD)
     xc = dac_model(x, OSR, rec, BD, GD);
     mc = conv(xc, hc);

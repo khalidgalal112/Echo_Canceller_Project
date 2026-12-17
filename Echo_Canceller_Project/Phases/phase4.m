@@ -107,7 +107,6 @@ disp([h_check_clean.'; h_check_noisy.']);
 
 fprintf('CHECK Q31: |h_hat - h| = %.2e, |X''e| = %.2e\n', ...
     norm(h31_hat-h31), norm(orth));
-fprintf('end of q 31 \n');
 
 %% Q32
 
@@ -169,7 +168,6 @@ grid on;
 xlabel('time (ms)');
 ylabel('h - hhat');
 title('Estimation error');
-fprintf('end of q 32  \n');
 
 %% Q33
 
@@ -233,7 +231,6 @@ ylabel('error');
 legend('xcorr/\sigma_x^2', 'least squares');
 title('Q33: estimation error');
 
-fprintf('end of q33  \n');
 %% Q34
 
 ratios = [1.01 1.02 1.05 1.1 1.25 1.5 2 3 4 6 8 12 16 24 32];
@@ -308,7 +305,6 @@ disp([ratios.' misM.' th_refined.']);
 disp('ENR | measured | theory');
 disp([ENRs.' misE.' th_E.']);
 
-fprintf('end of q34  \n');
 %% Q35
 
 ENRlin = 10^(ENRdB/10);
@@ -335,7 +331,6 @@ for Mi = [1.5 32] * N
 
 end
 
-fprintf('end of q35  \n');
 %% Q36
 
 xs_tr = x_far(idxA_tr);
@@ -458,7 +453,6 @@ legend('|H|', ...
 
 title('Q36: where the error lives');
 
-fprintf('end of q36  \n');
 %% Q37 
 
 s_seg = s_near(idxB);
@@ -494,7 +488,6 @@ ylabel('amplitude');
 legend('h[n]', '\hat{h}[n] (with near-end talker)');
 
 title(sprintf('Q37: misalignment = %.1f dB', mis37));
-fprintf('end of q 37  \n');
 
 
 save_phase('phase4', ...

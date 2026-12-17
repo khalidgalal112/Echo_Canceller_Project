@@ -1,4 +1,3 @@
-
 function h = measure_channel_agc(x, hc, OSR, rec, aa, GD, GA)
     % Use the actual converter models with quantisation disabled.
     xc = dac_model(x, OSR, rec, Inf, GD);
