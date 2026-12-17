@@ -54,11 +54,13 @@ x(15*fs+1:18*fs) = x_far(idxA(11*fs+1:14*fs));
 idxB = round(122*fs) + (1:6*fs);
 near(7*fs+1:13*fs) = s_near(idxB);
 
-% Make near-end speech comparable to the echo level
-xq_test = dac_model(x, OSR, P.rec, P.BD, P.GD);
-tmp_echo = filter(hcA,1,xq_test);
-echo_level = sqrt(mean(tmp_echo.^2));
-tmp_near = near(7*fs+1:13*fs);
+% Match the near-end level to the echo during the Q39 double-talk interval
+[xc_test,~,~] = dac_model(x, OSR, P.rec, P.BD, P.GD);
+tmp_echo_fine = filter(hcA,1,xc_test);
+tmp_echo_adc = adc_model(tmp_echo_fine, OSR, P.aa, P.BA, P.GA);
+iiDT = 7*fs+1:10*fs;
+echo_level = sqrt(mean(tmp_echo_adc(iiDT).^2));
+tmp_near = near(iiDT);
 near_level = sqrt(mean(tmp_near.^2));
 near(7*fs+1:13*fs) = near(7*fs+1:13*fs) * echo_level/(near_level+eps);
 
@@ -166,7 +168,8 @@ legend('Old estimate','New estimate');
 title('Q40 - Before and after retraining');
 
 %% Q41 - Effect of filter length
-[tau41,a41] = make_room_local(0.5,0.30,0.40,5000);
+T60_41 = 0.30;
+[tau41,a41] = make_room_local(0.5,T60_41,0.40,5000);
 hc41 = room_grid_local(tau41,a41,Fa);
 
 % Set the effective channel level to 6 dB ERL
@@ -189,8 +192,9 @@ for k = 1:length(Nlist)
     ERLE_N(k) = 10*log10(mean(dte41.^2)/(mean(e41.^2)+eps));
 end
 
-% Approximation from the exponential energy decay
-ERLE_approx = 6*(Nlist/fs)/0.30;
+% Approximation from the exponential energy decay:
+% |a_l|^2 decays by 60 dB over T60, so ERLE ~= 60*(N/fs)/T60.
+ERLE_approx = 60*(Nlist/fs)/T60_41;
 
 figure('Name','Q41 - Filter length');
 plot(Nlist,ERLE_N,'o-'); hold on;
